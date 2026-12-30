@@ -174,7 +174,7 @@ if(-not $commitsToSync) {
     exit 0
 }
 
-$targetFullPath = Join-Path (Join-Path $repoRoot $UpstreamRepoDir) $UpstreamSourceFile
+$targetFullPath = Join-Path $UpstreamRepoDir $UpstreamSourceFile
 $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 $replacements = $cfg.Replacements
 
