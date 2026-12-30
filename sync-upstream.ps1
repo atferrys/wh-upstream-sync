@@ -172,6 +172,7 @@ if(-not $commitsToSync) {
 
 $targetFullPath = Join-Path (Join-Path $repoRoot $UpstreamRepoDir) $UpstreamSourceFile
 $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+$replacements = $cfg.Replacements
 
 try {
 
@@ -186,6 +187,35 @@ try {
 
         # Expand embedded files via @FILENAME
         $mergedContent = Expand-FileEmbeds -Content $sourceContent -CommitHash $commit.Hash -RepoRoot $repoRoot
+
+        # Apply custom replacement functions set in the config script
+        if($replacements) {
+
+            foreach($entry in $replacements.GetEnumerator()) {
+
+                $needle = [string]$entry.Key
+                $handler = $entry.Value
+
+                if(-not $mergedContent.Contains($needle)) {
+                    continue
+                }
+
+                $ctx = [PSCustomObject]@{
+                    Needle   = $needle
+                    Content  = $mergedContent
+                    Commit   = $commit
+                    RepoRoot = $repoRoot
+                }
+
+                $replacement = & $handler $ctx
+
+                if($null -ne $replacement) {
+                    $mergedContent = $mergedContent.Replace($needle, [string]$replacement)
+                }
+
+            }
+
+        }
 
         $targetDir = Split-Path -Parent $targetFullPath
 
