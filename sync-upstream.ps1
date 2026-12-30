@@ -1,11 +1,26 @@
+[CmdletBinding()]
+param(
+    [string]$ConfigPath = "sync-upstream.config.ps1"
+)
+
 $ErrorActionPreference = "Stop"
 
-$LocalSourceFile = "uwp-assets-redirect.wh.cpp"
+if(-not (Test-Path $ConfigPath)) {
+    throw "Upstream Sync Config file not found: $ConfigPath"
+}
+
+$cfg = . (Resolve-Path $ConfigPath).Path
+
+if(-not $cfg -or [string]::IsNullOrWhiteSpace($cfg.LocalSourceFile)) {
+    throw "Upstream Sync Config must specify LocalSourceFile."
+}
+
+$LocalSourceFile = ($cfg.LocalSourceFile -replace '\\', '/').TrimStart('/')
 $LocalReadmeFile = "README.md"
 
 $UpstreamUrl = "https://github.com/ramensoftware/windhawk-mods"
 $UpstreamRepoDir = "windhawk-mods"
-$UpstreamSourceFile = "mods/uwp-assets-redirect.wh.cpp"
+$UpstreamSourceFile = "mods/$LocalSourceFile"
 
 function Get-GitFileContentAtCommit {
 
@@ -72,13 +87,13 @@ if(Test-Path (Join-Path $UpstreamRepoDir ".git")) {
 
 }
 
-# Get the unix timestamp of the latest commit of mods/uwp-assets-redirect.wh.cpp in windhawk-mods
+# Get the unix timestamp of the latest commit of the upstream source file in windhawk-mods
 $latestUpstreamRaw = git -C $UpstreamRepoDir log -1 --format="%ct" -- $UpstreamSourceFile
 [long]$latestUpstreamTimestamp = if([string]::IsNullOrWhiteSpace($latestUpstreamRaw)) { 0 } else { [long]$latestUpstreamRaw.Trim() }
 
 Write-Host "Latest upstream commit timestamp for '$UpstreamSourceFile': $latestUpstreamTimestamp"
 
-# Get local commits touching README.md or uwp-assets-redirect.wh.cpp
+# Get local commits touching README.md or the upstream source file
 $localLogLines = git log --reverse --format="%H|%ct|%cI" -- $LocalReadmeFile $LocalSourceFile
 
 if(-not $localLogLines) {
