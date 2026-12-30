@@ -197,15 +197,15 @@ try {
 
             foreach($entry in $replacements.GetEnumerator()) {
 
-                $needle = [string]$entry.Key
+                $key = [string]$entry.Key
                 $handler = $entry.Value
 
-                if(-not $mergedContent.Contains($needle)) {
+                if(-not $mergedContent.Contains($key)) {
                     continue
                 }
 
                 $ctx = [PSCustomObject]@{
-                    Needle   = $needle
+                    Key      = $key
                     Content  = $mergedContent
                     Commit   = $commit
                     RepoRoot = $repoRoot
@@ -214,7 +214,7 @@ try {
                 $replacement = & $handler $ctx
 
                 if($null -ne $replacement) {
-                    $mergedContent = $mergedContent.Replace($needle, [string]$replacement)
+                    $mergedContent = $mergedContent.Replace($key, [string]$replacement)
                 }
 
             }
