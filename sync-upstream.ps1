@@ -65,7 +65,7 @@ function Get-GitFileContentAtCommit {
 
 }
 
-$EmbedPattern = '(?m)^[ \t]*@(?<path>[^\r\n,]+?)(?:,[ \t]*[^\r\n]*)?[ \t]*\r?$'
+$EmbedPattern = '\{\s*@(?<path>[^,\r\n}]+?)(?:,\s*[^}\r\n]*)?\s*\}'
 
 function Expand-FileEmbeds {
 
