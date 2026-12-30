@@ -5,6 +5,10 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+if((Resolve-Path ".").Path -eq $PSScriptRoot) {
+    throw "The Sync script must be run from the mod repo root, not from the sync script directory!"
+}
+
 if(-not (Test-Path $ConfigPath)) {
     throw "Upstream Sync Config file not found: $ConfigPath"
 }
