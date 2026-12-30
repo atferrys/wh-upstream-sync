@@ -16,7 +16,6 @@ if(-not $cfg -or [string]::IsNullOrWhiteSpace($cfg.LocalSourceFile)) {
 }
 
 $LocalSourceFile = ($cfg.LocalSourceFile -replace '\\', '/').TrimStart('/')
-$LocalReadmeFile = "README.md"
 
 $UpstreamUrl = "https://github.com/ramensoftware/windhawk-mods"
 $UpstreamRepoDir = "windhawk-mods"
@@ -26,11 +25,14 @@ function Get-GitFileContentAtCommit {
 
     param(
         [Parameter(Mandatory = $true)][string]$CommitHash,
-        [Parameter(Mandatory = $true)][string]$FilePath
+        [Parameter(Mandatory = $true)][string]$FilePath,
+        [string]$RepoRoot = (Get-Location).Path
     )
 
+    $normalizedFilePath = ($FilePath -replace '\\', '/').TrimStart('/')
+
     # Verify that the file exists in the given commit
-    git cat-file -e "${CommitHash}:${FilePath}" 2>$null
+    git -C $RepoRoot cat-file -e "${CommitHash}:${normalizedFilePath}" 2>$null
 
     if($LASTEXITCODE -ne 0) {
         return $null
@@ -39,8 +41,8 @@ function Get-GitFileContentAtCommit {
     # Read commit file cleanly without stupid formatting
     $psi = [System.Diagnostics.ProcessStartInfo]::new()
     $psi.FileName = "git"
-    $psi.Arguments = "show `"${CommitHash}:${FilePath}`""
-    $psi.WorkingDirectory = (Get-Location).Path
+    $psi.Arguments = "show `"${CommitHash}:${normalizedFilePath}`""
+    $psi.WorkingDirectory = $RepoRoot
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
     $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
@@ -52,19 +54,50 @@ function Get-GitFileContentAtCommit {
     $proc.WaitForExit()
 
     if($proc.ExitCode -ne 0) {
-        throw "Failed to read '$FilePath' at commit $CommitHash."
+        throw "Failed to read '$normalizedFilePath' at commit $CommitHash."
     }
 
     return $content
 
 }
 
-# Ensure we are in a git repo
-git rev-parse --is-inside-work-tree 2>$null | Out-Null
+$EmbedPattern = '(?m)^[ \t]*@(?<path>[^\r\n,]+?)(?:,[ \t]*[^\r\n]*)?[ \t]*\r?$'
 
-if($LASTEXITCODE -ne 0) {
+function Expand-FileEmbeds {
+
+    param(
+        [Parameter(Mandatory = $true)][string]$Content,
+        [Parameter(Mandatory = $true)][string]$CommitHash,
+        [string]$RepoRoot = (Get-Location).Path
+    )
+
+    return [regex]::Replace($Content, $EmbedPattern, {
+
+        param($match)
+
+        $embedPath = $match.Groups['path'].Value.Trim()
+        $embedContent = Get-GitFileContentAtCommit -CommitHash $CommitHash -FilePath $embedPath -RepoRoot $RepoRoot
+
+        if($null -eq $embedContent) {
+            Write-Warning "Embed target '$embedPath' not found at commit $CommitHash. Not expanding."
+            return $match.Value
+        }
+
+        # Strip a single trailing newline so block comments don't gain an extra blank line
+        return ($embedContent -replace '(\r?\n)$', '')
+
+    })
+
+}
+
+# Ensure we are inside a git repo
+$repoRoot = (git rev-parse --show-toplevel 2>$null)
+
+if($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($repoRoot)) {
     throw "Current directory is not a Git repository."
 }
+
+$repoRoot = $repoRoot.Trim()
 
 # Clone upstream mods repo or force pull if already present
 if(Test-Path (Join-Path $UpstreamRepoDir ".git")) {
@@ -93,11 +126,23 @@ $latestUpstreamRaw = git -C $UpstreamRepoDir log -1 --format="%ct" -- $UpstreamS
 
 Write-Host "Latest upstream commit timestamp for '$UpstreamSourceFile': $latestUpstreamTimestamp"
 
-# Get local commits touching README.md or the upstream source file
-$localLogLines = git log --reverse --format="%H|%ct|%cI" -- $LocalReadmeFile $LocalSourceFile
+# Auto-discover tracked files (mod source + any embedded files)
+$trackedFiles = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+[void]$trackedFiles.Add($LocalSourceFile)
+
+$headSource = Get-GitFileContentAtCommit -CommitHash "HEAD" -FilePath $LocalSourceFile -RepoRoot $repoRoot
+
+if($headSource) {
+    foreach($m in [regex]::Matches($headSource, $EmbedPattern)) {
+        [void]$trackedFiles.Add($m.Groups['path'].Value.Trim())
+    }
+}
+
+$logArgs = @("log", "--reverse", "--format=%H|%ct|%cI", "--") + @($trackedFiles)
+$localLogLines = git -C $repoRoot @logArgs
 
 if(-not $localLogLines) {
-    Write-Host "No local commits found for '$LocalReadmeFile' or '$LocalSourceFile'."
+    Write-Host "No local commits found for tracked files."
     exit 0
 }
 
@@ -125,32 +170,22 @@ if(-not $commitsToSync) {
     exit 0
 }
 
-$targetFullPath = Join-Path (Join-Path (Get-Location).Path $UpstreamRepoDir) $UpstreamSourceFile
+$targetFullPath = Join-Path (Join-Path $repoRoot $UpstreamRepoDir) $UpstreamSourceFile
 $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 
 try {
 
     foreach($commit in $commitsToSync) {
 
-        $sourceContent = Get-GitFileContentAtCommit -CommitHash $commit.Hash -FilePath $LocalSourceFile
+        $sourceContent = Get-GitFileContentAtCommit -CommitHash $commit.Hash -FilePath $LocalSourceFile -RepoRoot $repoRoot
 
         if($null -eq $sourceContent) {
             Write-Warning "Skipping $($commit.Hash): '$LocalSourceFile' does not exist in this commit."
             continue
         }
 
-        $readmeContent = Get-GitFileContentAtCommit -CommitHash $commit.Hash -FilePath $LocalReadmeFile
-
-        if($null -eq $readmeContent) {
-            $readmeContent = ""
-        } else {
-            # Strip a single trailing newline so block comments don't gain an extra blank line
-            $readmeContent = $readmeContent -replace '(\r?\n)$', ''
-        }
-
-        # Replace README placeholder
-        #$mergedContent = $sourceContent.Replace("{README.md}", $readmeContent)
-        $mergedContent = $sourceContent -replace '\{\s*README\.md(?:,.*)?\s*\}', $readmeContent
+        # Expand embedded files via @FILENAME
+        $mergedContent = Expand-FileEmbeds -Content $sourceContent -CommitHash $commit.Hash -RepoRoot $repoRoot
 
         $targetDir = Split-Path -Parent $targetFullPath
 
@@ -174,7 +209,7 @@ try {
             continue
         }
 
-        $commitMessage = (git log -1 --format="%B" $commit.Hash) -join "`n"
+        $commitMessage = (git -C $repoRoot log -1 --format="%B" $commit.Hash) -join "`n"
         $tempMsgFile = [System.IO.Path]::GetTempFileName()
 
         try {
