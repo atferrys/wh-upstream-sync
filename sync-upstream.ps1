@@ -18,7 +18,7 @@ if(-not $cfg -or [string]::IsNullOrWhiteSpace($cfg.LocalSourceFile)) {
 $LocalSourceFile = ($cfg.LocalSourceFile -replace '\\', '/').TrimStart('/')
 
 $UpstreamUrl = "https://github.com/ramensoftware/windhawk-mods"
-$UpstreamRepoDir = "windhawk-mods"
+$UpstreamRepoDir = Join-Path $PSScriptRoot "windhawk-mods"
 $UpstreamSourceFile = "mods/$LocalSourceFile"
 
 function Get-GitFileContentAtCommit {
@@ -256,7 +256,7 @@ try {
                 throw "git commit failed for local commit $($commit.Hash)."
             }
 
-            Write-Host "Committed $($commit.Hash) -> '$UpstreamRepoDir/$UpstreamSourceFile' ($($commit.IsoDate))"
+            Write-Host "Committed $($commit.Hash) -> '$UpstreamSourceFile' ($($commit.IsoDate))"
 
         } finally {
             Remove-Item -Path $tempMsgFile -Force -ErrorAction SilentlyContinue
